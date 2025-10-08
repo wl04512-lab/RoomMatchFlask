@@ -1,0 +1,186 @@
+저는 코딩에 익숙하지 않습니다. 기존에 만든 ROOMATCH 프로젝트(Flask + PostgreSQL)를
+아래 “최종 요구사항”에 맞춰 전면 리빌드해주세요.
+파일/라우트/DB/디자인/보안/GA4까지 한 번에 반영 바랍니다.
+
+────────────────────────────────────────────────
+🎯 프로젝트 개요
+- 서비스명: ROOMATCH
+- 목적: 1인 가구 맞춤 인테리어 매칭 서비스
+- 흐름: 사용자 신청(사진 업로드) → DB 저장 → 관리자 결과 이미지 업로드 → 사용자는 조회코드로 결과 확인
+
+────────────────────────────────────────────────
+⚙️ 기술 스택/환경
+- Backend: Python Flask (Jinja 템플릿)
+- DB: PostgreSQL (Replit Secrets의 DATABASE_URL 사용)
+- Frontend: HTML/CSS (벽돌톤 따뜻한 UI)
+- Analytics: Google Analytics 4 (GA4)
+- 파일 저장 경로:
+  - /static/uploads  (사용자 업로드 이미지)
+  - /static/results  (관리자 업로드 결과 이미지)
+- 세션/보안: SECRET_KEY 기반 세션, 간단 로그인
+- 환경변수(Secrets 또는 .env):
+  - DATABASE_URL      (필수)
+  - ADMIN_USER=admin  (필수)
+  - ADMIN_PASS=123456 (필수)
+  - SECRET_KEY=임의난수(필수)
+  - GA_MEASUREMENT_ID=G-XXXXXXXXXX (선택, GA4 사용 시)
+
+- requirements.txt 포함 (예: Flask, psycopg2-binary, python-dotenv, Flask-WTF(또는 CSRF 대체))
+
+- 실행: “Run” 클릭 시 host 0.0.0.0 / port 8080 로 기동
+
+────────────────────────────────────────────────
+🗂 파일/템플릿 구조
+- app.py (또는 main.py)
+- templates/
+  - base.html     (공통 head 포함, GA4 스니펫 포함)
+  - index.html    (신청 폼)
+  - thanks.html   (신청 완료/조회코드 안내)
+  - result.html   (조회코드 입력 → 결과 확인)
+  - admin_login.html (관리자 로그인 페이지)
+  - admin.html    (관리자 대시보드)
+- static/
+  - style.css     (벽돌톤 디자인)
+  - uploads/      (사용자 이미지)
+  - results/      (관리자 결과 이미지)
+
+────────────────────────────────────────────────
+🛣 라우트(변경/추가 포함)
+- GET  /                 : index.html (신청 폼)
+- POST /upload           : 파일 저장 + DB insert + 조회코드 생성 → /thanks 리다이렉트
+- GET  /thanks           : 신청 완료 + 조회코드와 “복사” 버튼 표시
+- GET  /result           : 코드 입력 폼 + 결과 표시 페이지
+- POST /result           : 코드 검증 → 결과 이미지/상태 반환
+- GET  /admin/login      : 관리자 로그인 페이지
+- POST /admin/login      : 로그인 처리(세션)
+- POST /admin/logout     : 로그아웃
+- GET  /admin            : 로그인 시 대시보드 (목록/상태/업로드 UI)
+- POST /admin/result-upload/<request_id> : 결과 이미지 업로드(파일 저장 + DB result_file 갱신)
+- POST /admin/status/<request_id>        : 상태/예정일 변경
+
+※ /admin* 모든 POST 요청은 CSRF 보호 적용
+
+────────────────────────────────────────────────
+🗄 데이터베이스 (PostgreSQL)
+- DB명: (DATABASE_URL 사용)
+- 테이블: requests
+
+DDL 예시(요구사항 반영):
+  id           SERIAL PRIMARY KEY
+  created_at   TIMESTAMP DEFAULT NOW()
+  name         TEXT NOT NULL
+  email        TEXT NOT NULL
+  memo         TEXT
+  filename     TEXT            -- 사용자 업로드 이미지 파일명 (UUID 리네임)
+  result_file  TEXT            -- 관리자 업로드 결과 이미지 파일명 (초기 NULL)
+  status       TEXT DEFAULT '접수'  -- 접수 / 작업중 / 완료
+  due_date     DATE DEFAULT NULL
+  code         TEXT UNIQUE     -- 조회코드, 예: RYYYYMMDD-XYZ (랜덤3자리)
+
+요구사항:
+- /upload 시 code 자동 생성: "R" + YYYYMMDD + "-" + 3자리 랜덤
+- code 에 UNIQUE 인덱스 필요
+- 목록 조회는 created_at DESC
+
+────────────────────────────────────────────────
+📄 페이지별 상세 요구사항
+
+[1] index.html (신청 페이지)
+- 상단 촬영 가이드(한국어) 삽입:
+  "📸 필수 촬영 가이드: 정면 1장, 코너 1장, 창문 측면 1장, 방문 폭(예: 80cm) 사진을 올려주세요."
+- 폼 항목: 이름, 이메일, 메모(방 크기/원하는 스타일 등), 이미지(JPG/PNG)
+- 검증:
+  - 필수값 누락 시 입력창 하단에 빨간 보조 문구
+  - 파일은 JPG/PNG만, 10MB 이하
+- 제출 시 /upload 로 POST
+
+[2] thanks.html (신청 완료)
+- 문구: "신청이 완료되었습니다 🎉 결과는 2~3일 내 업로드될 예정입니다."
+- 조회코드 표시(예: R20251008-542) + "코드 복사" 버튼(클립보드 복사)
+- 간단한 체크/🎉 페이드인 애니메이션
+
+[3] result.html (결과 조회)
+- 코드 입력 폼 + 버튼
+- 서버 검증 로직:
+  - 잘못된 코드 → "잘못된 코드입니다. 다시 입력해주세요."
+  - 결과 미등록 → "결과가 아직 준비 중입니다."
+  - 결과 등록됨 → 결과 이미지 표시 + "업데이트: YYYY-MM-DD"
+- 하단 “문의하기” 버튼(placeholder 링크)
+
+[4] admin_login.html
+- ID/PW 입력
+- ID=ADMIN_USER, PW=ADMIN_PASS (환경변수)로 검증
+- 성공 시 세션 생성 후 /admin 이동
+
+[5] admin.html (대시보드)
+- 로그인 세션 없으면 접근 불가
+- 테이블 컬럼: 날짜(created_at), 이름, 이메일, 메모, 사진 링크, 상태(status), 예정일(due_date), 결과(result_file 유무), 조회코드(code)
+- 상태 태그 색상:
+  - 접수: 회색, 작업중: 주황, 완료: 초록
+- 각 행에:
+  - “결과 업로드” (파일 input) → /admin/result-upload/<id> 로 POST
+  - “상태 변경” 드롭다운(접수/작업중/완료) + 예정일 설정 → /admin/status/<id> 로 POST
+- 업로드/상태변경 후 즉시 ✅ 토스트/배지 갱신(페이지 전체 새로고침 없이)
+
+────────────────────────────────────────────────
+🔒 보안/백엔드 필수
+- CSRF 보호: 모든 관리자 POST 폼에 token 삽입 및 검증
+- 파일 업로드:
+  - 확장자 화이트리스트(JPG/PNG)
+  - 용량 제한(최대 10MB)
+  - 저장 시 UUID 기반 파일명으로 리네임(동명이 충돌 방지)
+- 조회코드 입력은 trim + upper 처리(공백/대소문자 이슈 방지)
+- 환경변수/Secrets 사용(코드에 민감정보 직접 노출 금지)
+
+────────────────────────────────────────────────
+🎨 디자인(벽돌톤, 가독성 강화)
+- 배경: #FAF3E0
+- 본문 텍스트: #333333
+- 버튼 기본: #D2691E, hover: #E07B39
+- 헤더/포인트: #8B4513
+- 링크/강조: #C96F32
+- 카드형 레이아웃 + 부드러운 그림자
+- 버튼은 둥근 모서리, hover 시 약간 밝아지고 3% 확대(살짝 떠오름)
+- 모바일 반응형(입력 필드 전폭 100%, 라벨 줄바꿈)
+
+────────────────────────────────────────────────
+📊 Google Analytics 4 (GA4) 연동
+- base.html <head>에 GA4 스니펫 삽입:
+  <script async src="https://www.googletagmanager.com/gtag/js?id={{ GA_MEASUREMENT_ID }}"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', '{{ GA_MEASUREMENT_ID }}');
+  </script>
+- Flask에서 GA_MEASUREMENT_ID = os.getenv('GA_MEASUREMENT_ID') 로 읽어 템플릿에 전달
+- 주요 이벤트 트래킹 추가(각 페이지 JS로 호출):
+  - form_submit   : index.html 신청 완료 시
+  - code_view     : thanks.html 진입 시
+  - result_check  : result.html 결과 표시 시
+  - result_pending: result.html 결과 미등록 시
+  - admin_upload  : admin.html에서 결과 업로드 성공 시
+- 개발/테스트 중에는 debug 모드에서 GA 주입 여부 조건 분기 가능(선택)
+
+이벤트 예시:
+  gtag('event', 'form_submit',   {event_category:'User', event_label:'Submit Form'});
+  gtag('event', 'result_check',  {event_category:'User', event_label:'View Result'});
+
+────────────────────────────────────────────────
+🧪 테스트 체크리스트(구현 완료 후)
+- 신청 폼 제출 → DB insert, /thanks 이동, 조회코드 노출 및 “복사” 정상
+- /admin 로그인(admin/123456) → 목록 표시, 상태/예정일 변경 정상
+- 특정 건에 결과 이미지 업로드 → /static/results 저장 및 DB 갱신 → result.html에서 코드로 조회 시 이미지 보임
+- 잘못된 코드/미등록 결과에 대한 오류/대기 메시지 출력
+- GA4 실시간에서 이벤트(form_submit, result_check 등) 수집 확인
+
+────────────────────────────────────────────────
+🗄 백업/운영(간단)
+- pg_dump 를 이용한 1일 1회 DB 백업 스크립트(간단 cron 또는 수동 스크립트) 마련
+
+────────────────────────────────────────────────
+요청 요약
+- 기존 Flask + PostgreSQL 구조 유지
+- 라우트/DB/보안/디자인/GA4/관리자 기능을 위 명세대로 반영
+- “Run” 버튼 한 번으로 전체 기능이 동작해야 함
+- 구현 중간에 제약이 있으면, 동일 기능 목표를 유지한 상태에서 가장 가까운 대안을 적용해 주세요.
